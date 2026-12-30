@@ -1,0 +1,20 @@
+{
+  "image":"11notes/node",
+  "platform":"amd64,arm64",
+  "name":"node",
+  "root":"/node",
+
+  "readme":{
+    "description":"run your node applications rootless and distroless",
+    "built":{
+      "node":"https://github.com/nodejs/node"
+    },
+    "distroless":{
+      "layers":[
+        "11notes/distroless",
+        "11notes/distroless:node",
+        "11notes/distroless:pnpm"
+      ]
+    }
+  }
+}
