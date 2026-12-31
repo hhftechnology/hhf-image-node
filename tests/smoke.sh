@@ -4,6 +4,7 @@ image="${1:?image required}"
 [ "$(docker image inspect --format '{{.Config.User}}' "$image")" = "1000:1000" ]
 [ "$(docker run --rm --network none --read-only "$image" node --version)" = "v24.24.0" ]
 [ "$(docker run --rm --network none --read-only "$image" pnpm --version)" = "10.30.3" ]
+docker run --rm --network none --read-only "$image" node -e 'const assert=require("node:assert"),fs=require("node:fs"),crypto=require("node:crypto"); assert.equal(crypto.createHash("sha256").update(fs.readFileSync("/usr/share/licenses/node/node-LICENSE")).digest("hex"),"0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b"); assert.ok(fs.statSync("/usr/local/lib/pnpm/LICENSE").size>0); assert.ok(fs.statSync("/usr/share/licenses/hhf-node/LICENSE").size>0)'
 [ "$(docker run --rm --network none --read-only "$image" node -p 'process.getuid()+":"+process.getgid()')" = "1000:1000" ]
 docker run --rm --network none --read-only "$image" node -e 'const assert=require("node:assert"); assert.equal(require("node:crypto").createHash("sha256").update("HHF").digest("hex").length,64)'
 if docker run --rm --network none --read-only "$image"; then echo "missing application incorrectly succeeded" >&2; exit 1; fi
