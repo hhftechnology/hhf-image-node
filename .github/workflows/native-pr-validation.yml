@@ -1,0 +1,92 @@
+name: Native Node PR validation (non-publishable)
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: native-node-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.repository == 'hhftechnology/hhf-image-node' && github.event.pull_request.head.repo.full_name == github.repository
+    name: node-native-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: hhftechnology/hhf-image-factory
+          ref: 173e9d3b1e4110d8bfd0a9460f7616e2d07de753
+          path: factory
+          persist-credentials: false
+      - name: Verify reviewed helper revision
+        run: test "$(git -C factory rev-parse HEAD)" = 173e9d3b1e4110d8bfd0a9460f7616e2d07de753
+      - id: builder
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          driver: docker-container
+          driver-opts: image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          buildkitd-flags: --debug=false
+      - name: Test exact PR head with pinned native foundations
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          BUILDER: ${{ steps.builder.outputs.name }}
+          NODE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import importlib.util
+          import os
+          import re
+          from pathlib import Path
+
+          # Use the audited local OCI context, native proof and smoke machinery.
+          # The PR job fetches exactly its head, not a mutable branch or release.
+          if os.environ.get("GITHUB_REPOSITORY") != "hhftechnology/hhf-image-node" or os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or os.environ.get("GITHUB_BASE_REF") != "main":
+              raise SystemExit("expected a Node PR to main")
+          head = os.environ["NODE_HEAD_SHA"]
+          if not re.fullmatch(r"[0-9a-f]{40}", head):
+              raise SystemExit("invalid Node PR head")
+          spec = importlib.util.spec_from_file_location("native", Path("factory/scripts/native-pilot.py"))
+          native = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(native)
+          expected = {
+              "distroless": ("5cf3bdbfd0ecafbcaca005214c7de0779f352128", "Dockerfile"),
+              "go": ("3fc13f2e2ed1dd4909dfdee475e127c2949d070f", "Dockerfile"),
+          }
+          if any(native.PILOTS.get(name) != pin for name, pin in expected.items()):
+              raise SystemExit("reviewed foundation pins differ")
+          # Isolated PR-only plan; this cannot change the central accepted pins.
+          native.PILOTS = {**expected, "node": (head, "arch.dockerfile")}
+          output = Path(os.environ["RUNNER_TEMP"]) / "node-pr-evidence"
+          result = native.acceptance(os.environ["PLATFORM"], os.environ["BUILDER"], output)
+          passed = result["status"] == "native-pilot-pass" and result["publishable"] is False and [row["name"] for row in result["pilots"] if row["smoke_passed"]] == ["distroless", "go", "node"] and result["pilots"][-1]["recipe"]["sha"] == head
+          report = {"purpose": "node-pr-validation", "publishable": False, "head": head, "platform": os.environ["PLATFORM"], "status": "passed" if passed else "failed"}
+          (output / "node-pr-validation.json").write_bytes(native.promotion.json_bytes(report) + b"\n")
+          print(report)
+          raise SystemExit(0 if passed else 1)
+          PY
+      - name: Upload nonpublishable PR checks only
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node-pr-validation-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/node-pr-evidence/*-build.log
+            ${{ runner.temp }}/node-pr-evidence/*-smoke.log
+            ${{ runner.temp }}/node-pr-evidence/native-pilot-receipt.json
+            ${{ runner.temp }}/node-pr-evidence/node-pr-validation.json
+          if-no-files-found: error
+          retention-days: 14
